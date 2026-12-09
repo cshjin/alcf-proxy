@@ -7,8 +7,8 @@ happiest with a string too. So we flatten list-of-parts content to a string for 
 FACT 8: gpt-oss is a reasoning model — reasoning tokens count against max_tokens, so a small
 client-set max_tokens gets fully consumed by reasoning and the answer is truncated
 (finish_reason "length"). We inject a large default max_tokens and reasoning_effort when the client
-omits them (never overriding an explicit client value). Verified: both accepted on sophia + metis,
-and non-reasoning models (e.g. gemma-3-27b-it) ignore reasoning_effort gracefully (HTTP 200).
+omits them (never overriding an explicit client value), while avoiding injecting high
+reasoning_effort onto tiny explicit token budgets (< 1024) that would otherwise starve output.
 """
 from __future__ import annotations
 
@@ -17,6 +17,7 @@ _SUPPORTED_TOOL_TYPES = {"function"}
 # Defaults injected only when the client omits them.
 DEFAULT_MAX_TOKENS = 128000
 DEFAULT_REASONING_EFFORT = "high"
+MIN_TOKEN_BUDGET_FOR_DEFAULT_REASONING = 1024
 
 
 def _flatten_content(content):
@@ -43,8 +44,17 @@ def sanitize_chat(
         and out.get("max_completion_tokens") is None
     ):
         out["max_tokens"] = default_max_tokens
+
+    token_budget = out.get("max_tokens")
+    if token_budget is None:
+        token_budget = out.get("max_completion_tokens")
+
     if default_reasoning_effort is not None and out.get("reasoning_effort") is None:
-        out["reasoning_effort"] = default_reasoning_effort
+        # Don't inject heavy reasoning effort on tiny explicit token budgets (< 1024) or
+        # reasoning tokens will eat the entire budget and produce empty content.
+        if token_budget is None or int(token_budget) >= MIN_TOKEN_BUDGET_FOR_DEFAULT_REASONING:
+            out["reasoning_effort"] = default_reasoning_effort
+
     tools = out.get("tools")
     if isinstance(tools, list):
         kept = [t for t in tools if isinstance(t, dict) and t.get("type") in _SUPPORTED_TOOL_TYPES]

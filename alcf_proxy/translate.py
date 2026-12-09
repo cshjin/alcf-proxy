@@ -37,29 +37,44 @@ def _emit(target, event, ctx) -> list[dict]:
     return [p for p in items if isinstance(p, dict) and p.get("type")]
 
 
-def stream_to_frontend(frontend: str, chat_chunks) -> Iterator[dict]:
-    # The upstream is already chat/completions, so the chat frontend is an identity passthrough.
-    # (Chat chunks have no "type" key, so they must NOT go through the IR converter/_emit filter.)
-    if frontend == "chat":
-        yield from chat_chunks
-        return
+class StreamTranslator:
+    """Incremental chat-chunk -> frontend-event translator for sync and async streams."""
 
-    target = _converter(frontend)
-    src_ctx = _chat.create_stream_context()
-    dst_ctx = target.create_stream_context()
-    saw_stream_end = False
-    for chunk in chat_chunks:
-        for ev in _chat.stream_response_from_provider(chunk, src_ctx):
+    def __init__(self, frontend: str):
+        self._frontend = frontend
+        # The upstream is already chat/completions, so the chat frontend is an identity passthrough.
+        # (Chat chunks have no "type" key, so they must NOT go through the IR converter/_emit filter.)
+        self._passthrough = frontend == "chat"
+        if not self._passthrough:
+            self._target = _converter(frontend)
+            self._src_ctx = _chat.create_stream_context()
+            self._dst_ctx = self._target.create_stream_context()
+            self._saw_stream_end = False
+
+    def feed(self, chunk: dict) -> list[dict]:
+        if self._passthrough:
+            return [chunk]
+        out: list[dict] = []
+        for ev in _chat.stream_response_from_provider(chunk, self._src_ctx):
             if isinstance(ev, dict) and ev.get("type") == "stream_end":
-                saw_stream_end = True
-            for payload in _emit(target, ev, dst_ctx):
-                yield payload
-    # ALCF puts finish_reason on the last content chunk, so the chat converter emits a `finish` IR
-    # event but no `stream_end`. Target converters need stream_end to flush their terminal frame
-    # (response.completed / message_stop). Synthesize it if we didn't see one.
-    if not saw_stream_end:
-        for payload in _emit(target, _S.StreamEndEvent(type="stream_end"), dst_ctx):
-            yield payload
+                self._saw_stream_end = True
+            out.extend(_emit(self._target, ev, self._dst_ctx))
+        return out
+
+    def finish(self) -> list[dict]:
+        # ALCF puts finish_reason on the last content chunk, so the chat converter emits a `finish`
+        # IR event but no `stream_end`. Target converters need stream_end to flush their terminal
+        # frame (response.completed / message_stop). Synthesize it if we didn't see one.
+        if self._passthrough or self._saw_stream_end:
+            return []
+        return _emit(self._target, _S.StreamEndEvent(type="stream_end"), self._dst_ctx)
+
+
+def stream_to_frontend(frontend: str, chat_chunks) -> Iterator[dict]:
+    tr = StreamTranslator(frontend)
+    for chunk in chat_chunks:
+        yield from tr.feed(chunk)
+    yield from tr.finish()
 
 
 def chunks_to_chat_response(chat_chunks) -> dict:
@@ -67,6 +82,7 @@ def chunks_to_chat_response(chat_chunks) -> dict:
 
     content = ""
     reasoning_content = ""
+    reasoning_field: str | None = None
     tool_calls: list[dict] = []
     finish_reason = "stop"
     model = ""
@@ -74,6 +90,7 @@ def chunks_to_chat_response(chat_chunks) -> dict:
     created = 0
     prompt_tokens = 0
     completion_tokens = 0
+    usage_extra: dict = {}
     for c in chat_chunks:
         if not isinstance(c, dict):
             continue
@@ -85,14 +102,21 @@ def chunks_to_chat_response(chat_chunks) -> dict:
         if usage:
             prompt_tokens = usage.get("prompt_tokens", prompt_tokens)
             completion_tokens = usage.get("completion_tokens", completion_tokens)
+            if usage.get("completion_tokens_details"):
+                usage_extra["completion_tokens_details"] = usage["completion_tokens_details"]
         for choice in c.get("choices", []):
             if choice.get("finish_reason"):
                 finish_reason = choice["finish_reason"]
             delta = choice.get("delta", {})
             if delta.get("content"):
                 content += delta["content"]
-            if delta.get("reasoning_content"):
-                reasoning_content += delta["reasoning_content"]
+            for rf in ("reasoning_content", "reasoning", "reasoning_text"):
+                val = delta.get(rf)
+                if isinstance(val, str) and val:
+                    reasoning_content += val
+                    if reasoning_field is None:
+                        reasoning_field = rf
+                    break
             if delta.get("tool_calls"):
                 for tc in delta["tool_calls"]:
                     idx = tc.get("index", len(tool_calls))
@@ -111,18 +135,20 @@ def chunks_to_chat_response(chat_chunks) -> dict:
     if tool_calls:
         msg["tool_calls"] = tool_calls
     if reasoning_content:
-        msg["reasoning_content"] = reasoning_content
+        msg[reasoning_field or "reasoning_content"] = reasoning_content
+    usage_out: dict = {
+        "prompt_tokens": prompt_tokens,
+        "completion_tokens": completion_tokens or len(content.split()),
+        "total_tokens": prompt_tokens + (completion_tokens or len(content.split())),
+        **usage_extra,
+    }
     return {
         "id": resp_id,
         "object": "chat.completion",
         "created": created or int(time.time()),
         "model": model,
         "choices": [{"index": 0, "message": msg, "finish_reason": finish_reason}],
-        "usage": {
-            "prompt_tokens": prompt_tokens,
-            "completion_tokens": completion_tokens or len(content.split()),
-            "total_tokens": prompt_tokens + (completion_tokens or len(content.split())),
-        },
+        "usage": usage_out,
     }
 
 
@@ -130,7 +156,15 @@ def response_to_frontend(frontend: str, chat_chunks) -> dict:
     accum = chunks_to_chat_response(chat_chunks)
     if frontend == "chat":
         return accum
+    # llm-rosetta's OpenAIChatConverter only reads `reasoning_content`; normalize alternate
+    # upstream field names so non-streaming Anthropic/Responses responses preserve thinking blocks.
+    for choice in accum.get("choices") or ():
+        msg = choice.get("message")
+        if isinstance(msg, dict) and "reasoning_content" not in msg:
+            for rf in ("reasoning", "reasoning_text"):
+                if rf in msg:
+                    msg["reasoning_content"] = msg.pop(rf)
+                    break
     target = _converter(frontend)
     ir = _chat.response_from_provider(accum)
     return target.response_to_provider(ir)
-

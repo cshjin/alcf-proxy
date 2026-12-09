@@ -94,3 +94,25 @@ def test_does_not_mutate_input():
     before = json.dumps(body)
     sanitizers.sanitize_chat(body)
     assert json.dumps(body) == before
+
+
+def test_respects_max_completion_tokens_without_overwriting():
+    out = sanitizers.sanitize_chat({"messages": [], "max_completion_tokens": 4096})
+    assert "max_tokens" not in out
+    assert out["max_completion_tokens"] == 4096
+    assert out["reasoning_effort"] == "high"
+
+
+def test_tiny_token_budget_does_not_inject_heavy_reasoning():
+    out = sanitizers.sanitize_chat({"messages": [{"role": "user", "content": "hi"}], "max_tokens": 32})
+    assert out["max_tokens"] == 32
+    assert "reasoning_effort" not in out
+
+
+def test_tiny_token_budget_preserves_explicit_reasoning_effort():
+    out = sanitizers.sanitize_chat({
+        "messages": [{"role": "user", "content": "hi"}],
+        "max_tokens": 32,
+        "reasoning_effort": "low",
+    })
+    assert out["reasoning_effort"] == "low"
