@@ -160,5 +160,15 @@ def test_auth_login_invokes_authenticate(monkeypatch, capsys):
     assert "authenticated" in capsys.readouterr().out.lower()
 
 
+def test_version_command_and_flags(capsys):
+    import alcf_proxy
+
+    for argv in (["version"], ["--version"], ["-V"]):
+        rc = cli.main(argv)
+        assert rc == 0
+        out = capsys.readouterr().out.strip()
+        assert out == f"alcf-proxy {alcf_proxy.__version__}"
+
+
 def test_unknown_command_errors():
     assert cli.main(["nonsense"]) != 0

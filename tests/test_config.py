@@ -6,6 +6,7 @@ from alcf_proxy import config
 def test_defaults_when_no_file(monkeypatch, tmp_path):
     monkeypatch.chdir(tmp_path)
     monkeypatch.setattr(config, "config_search_paths", lambda: [str(tmp_path / "none.yaml")])
+    monkeypatch.setattr(config, "dotenv_search_paths", lambda: [str(tmp_path / ".env")])
     monkeypatch.delenv("ALCF_PROXY_PORT", raising=False)
     cfg = config.load_config()
     assert cfg.host == "127.0.0.1"
@@ -18,6 +19,8 @@ def test_dotenv_file_sets_port(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
     (tmp_path / ".env").write_text("ALCF_PROXY_PORT=4321\n")
     monkeypatch.setattr(config, "config_search_paths", lambda: [str(tmp_path / "none.yaml")])
+    monkeypatch.setattr(config, "dotenv_search_paths", lambda: [str(tmp_path / ".env")])
+    monkeypatch.delenv("ALCF_PROXY_PORT", raising=False)
     assert "ALCF_PROXY_PORT" not in os.environ
     # load_dotenv() writes straight to os.environ (bypassing monkeypatch's undo tracking since the
     # key doesn't exist yet), so clean it up manually rather than leaking it into later tests.
@@ -32,6 +35,7 @@ def test_dotenv_does_not_override_real_env(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
     (tmp_path / ".env").write_text("ALCF_PROXY_PORT=4321\n")
     monkeypatch.setattr(config, "config_search_paths", lambda: [str(tmp_path / "none.yaml")])
+    monkeypatch.setattr(config, "dotenv_search_paths", lambda: [str(tmp_path / ".env")])
     monkeypatch.setenv("ALCF_PROXY_PORT", "9999")
     cfg = config.load_config()
     assert cfg.port == 9999
@@ -41,6 +45,8 @@ def test_yaml_overrides_defaults(tmp_path, monkeypatch):
     p = tmp_path / "config.yaml"
     p.write_text(yaml.safe_dump({"port": 8080, "cluster": "metis", "framework": "api"}))
     monkeypatch.setattr(config, "config_search_paths", lambda: [str(p)])
+    monkeypatch.setattr(config, "dotenv_search_paths", lambda: [str(tmp_path / ".env")])
+    monkeypatch.delenv("ALCF_PROXY_PORT", raising=False)
     cfg = config.load_config()
     assert cfg.port == 8080
     assert cfg.cluster == "metis"
@@ -136,3 +142,19 @@ def test_endpoints_explicit_list_used_verbatim():
     assert len(eps) == 2
     assert eps[0]["cluster"] == "metis"
     assert eps[1]["cluster"] == "sophia"
+
+
+def test_tuning_defaults_and_env_coercion(monkeypatch):
+    cfg = config.load_config()
+    assert cfg.max_concurrency == 16
+    assert cfg.keepalive_interval_s == 15.0
+    assert cfg.request_timeout_s == 300.0
+    assert "workers" not in cfg.as_dict()
+
+    monkeypatch.setenv("ALCF_PROXY_MAX_CONCURRENCY", "32")
+    monkeypatch.setenv("ALCF_PROXY_KEEPALIVE_INTERVAL_S", "7.5")
+    monkeypatch.setenv("ALCF_PROXY_REQUEST_TIMEOUT_S", "120.5")
+    cfg2 = config.load_config()
+    assert cfg2.max_concurrency == 32
+    assert cfg2.keepalive_interval_s == 7.5
+    assert cfg2.request_timeout_s == 120.5

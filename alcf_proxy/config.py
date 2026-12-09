@@ -20,9 +20,14 @@ DEFAULTS = {
     # and by the built-in failover chain.
     "cluster_priority": ["sophia", "metis", "minerva"],
     "unknown_model_fallback": None,
+    # Concurrency, heartbeat, and upstream timeout tuning for multi-agent swarms.
+    "max_concurrency": 16,
+    "keepalive_interval_s": 15.0,
+    "request_timeout_s": 300.0,
 }
 _ENV_PREFIX = "ALCF_PROXY_"
-_INT_KEYS = {"port"}
+_INT_KEYS = {"port", "max_concurrency"}
+_FLOAT_KEYS = {"keepalive_interval_s", "request_timeout_s"}
 _BOOL_KEYS = {"verbose"}
 _LIST_KEYS = {"cluster_priority"}  # env override: comma-separated
 
@@ -98,6 +103,8 @@ def _load_dotenv() -> None:
 def _coerce(key, val):
     if key in _INT_KEYS:
         return int(val)
+    if key in _FLOAT_KEYS:
+        return float(val)
     if key in _BOOL_KEYS:
         return str(val).lower() in ("1", "true", "yes", "on")
     if key in _LIST_KEYS:

@@ -8,7 +8,7 @@ import sys
 
 import uvicorn
 
-from . import alcf_auth, auth, config, endpoints
+from . import __version__, alcf_auth, auth, config, endpoints
 from .server import build_app
 
 # Only used as the pre-filled suggestion in the interactive first-run prompt below — not a default
@@ -19,6 +19,7 @@ PROMPT_DEFAULT_PORT = 52227
 def main(argv: list[str] | None = None) -> int:
     argv = list(sys.argv[1:] if argv is None else argv)
     parser = argparse.ArgumentParser(prog="alcf-proxy")
+    parser.add_argument("-V", "--version", action="version", version=f"alcf-proxy {__version__}")
     sub = parser.add_subparsers(dest="command")
 
     p_serve = sub.add_parser("serve")
@@ -40,13 +41,18 @@ def main(argv: list[str] | None = None) -> int:
     p_auth = sub.add_parser("auth")
     p_auth.add_argument("action", choices=["login", "status"])
 
+    sub.add_parser("version")
+
     try:
         ns = parser.parse_args(argv)
     except SystemExit as e:
         return int(e.code) if e.code else 0
 
     if ns.command == "serve":
-        overrides = {k: getattr(ns, k) for k in ("host", "port", "cluster", "framework", "default_model")}
+        overrides = {
+            k: getattr(ns, k)
+            for k in ("host", "port", "cluster", "framework", "default_model")
+        }
         cfg = config.load_config(cli_overrides=overrides, path=ns.config)
         if cfg.port is None:
             if not _interactive():
@@ -81,8 +87,14 @@ def main(argv: list[str] | None = None) -> int:
         print(f"alcf-proxy serving on http://{cfg.host}:{cfg.port} "
               f"({cfg.cluster}/{cfg.framework})", flush=True)
         print(f"  -> check it's up:  curl http://{probe_host}:{cfg.port}/health", flush=True)
-        uvicorn.run(app, host=cfg.host, port=cfg.port,
-                    log_level="info" if cfg.verbose else "warning")
+        uvicorn.run(
+            app,
+            host=cfg.host,
+            port=cfg.port,
+            log_level="info" if cfg.verbose else "warning",
+            backlog=2048,
+            timeout_keep_alive=75,
+        )
         return 0
 
     if ns.command == "models":
@@ -129,6 +141,10 @@ def main(argv: list[str] | None = None) -> int:
             print(json.dumps({"authenticated": exists, "token_hours_left": hrs,
                               "token_path": alcf_auth.token_filepath()}))
             return 0
+
+    if ns.command == "version":
+        print(f"alcf-proxy {__version__}")
+        return 0
 
     parser.print_help(sys.stderr)
     return 2
