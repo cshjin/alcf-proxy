@@ -21,11 +21,43 @@ def sse_done(frontend: str = "chat") -> bytes:
     return b"data: [DONE]\n\n"
 
 
-def parse_sse_line(line: str) -> dict | None:
+def sse_keepalive() -> bytes:
+    return b": keepalive\n\n"
+
+
+def sse_error(message: str, frontend: str = "chat", err_type: str | None = None) -> bytes:
+    if frontend == "anthropic":
+        payload = {"type": "error", "error": {"type": err_type or "api_error", "message": message}}
+        return f"event: error\ndata: {json.dumps(payload)}\n\n".encode()
+    if frontend == "responses":
+        payload = {
+            "type": "error",
+            "code": err_type or "server_error",
+            "message": message,
+            "param": None,
+            "sequence_number": 0,
+        }
+        return f"event: error\ndata: {json.dumps(payload)}\n\n".encode()
+    payload = {"error": {"message": message, "type": err_type or "server_error"}}
+    return f"data: {json.dumps(payload)}\n\n".encode()
+
+
+def parse_sse_event(line: str) -> tuple[str, dict | None]:
+    """Parse one SSE line into ('done' | 'chunk' | 'ignore', payload)."""
     line = line.strip()
     if not line.startswith("data:"):
-        return None
+        return ("ignore", None)
     body = line[len("data:"):].strip()
-    if not body or body == "[DONE]":
-        return None
-    return json.loads(body)
+    if not body:
+        return ("ignore", None)
+    if body == "[DONE]":
+        return ("done", None)
+    parsed = json.loads(body)
+    if not isinstance(parsed, dict):
+        return ("ignore", None)
+    return ("chunk", parsed)
+
+
+def parse_sse_line(line: str) -> dict | None:
+    kind, payload = parse_sse_event(line)
+    return payload if kind == "chunk" else None

@@ -1,7 +1,7 @@
 """ALCF endpoint URLs, gateway catalog access, and gateway-auth error semantics."""
 import httpx
 
-from . import config
+from . import USER_AGENT, config
 
 ALCF_API_ROOT = "https://inference-api.alcf.anl.gov/resource_server"
 
@@ -36,7 +36,14 @@ def chat_url(cluster: str, framework: str) -> str:
 def fetch_list_endpoints(token: str) -> dict:
     """Raw list-endpoints payload: {clusters: {c: {frameworks: {f: {models: [...]}}}}}."""
     url = f"{ALCF_API_ROOT}/list-endpoints"
-    r = httpx.get(url, headers={"Authorization": f"Bearer {token}"}, timeout=30)
+    r = httpx.get(
+        url,
+        headers={
+            "Authorization": f"Bearer {token}",
+            "User-Agent": USER_AGENT,
+        },
+        timeout=30,
+    )
     if policy_401(r.status_code, r.text):
         raise GatewayAuthError(f"{REAUTH_GUIDANCE}\n--- gateway said ---\n{r.text[:300]}")
     r.raise_for_status()
