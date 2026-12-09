@@ -84,6 +84,9 @@ Every top-level key has an `ALCF_PROXY_<KEY>` override:
 | `ALCF_PROXY_DEFAULT_MODEL` | default model id |
 | `ALCF_PROXY_VERBOSE` | `true`/`false` verbose logging |
 | `ALCF_PROXY_CLUSTER_PRIORITY` | comma-separated cluster order for unified routing (e.g. `metis,sophia`) |
+| `ALCF_PROXY_MAX_CONCURRENCY` | max concurrent upstream requests (default `16`; `0` disables the limit) |
+| `ALCF_PROXY_KEEPALIVE_INTERVAL_S` | SSE `: keepalive` heartbeat interval in seconds while idle (default `15.0`; `0` disables) |
+| `ALCF_PROXY_REQUEST_TIMEOUT_S` | upstream read timeout in seconds (default `300.0`) |
 | `ALCF_PROXY_API_KEY` | require this bearer key from clients (needed for non-loopback bind) |
 
 Any of these can be exported directly, or (preferred, so you don't have to re-export every shell

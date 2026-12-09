@@ -59,10 +59,20 @@ alcf-proxy config init     # write a starter config.yaml
 alcf-proxy config show     # print the effective (merged) config
 ```
 
+## `version`
+
+Print the installed `alcf-proxy` version (equivalent to `--version` / `-V`).
+
+```bash
+alcf-proxy version
+alcf-proxy --version
+```
+
 ## HTTP endpoints (when serving)
 
 | Method & path | Purpose |
 |---------------|---------|
+| `GET` / `POST /` | welcome message, version, and documentation links |
 | `POST /v1/chat/completions` | OpenAI Chat (Aider, OpenCode, OpenAI SDK) |
 | `POST /v1/responses` | OpenAI Responses (Codex) |
 | `POST /v1/messages` | Anthropic Messages (Claude Code) |

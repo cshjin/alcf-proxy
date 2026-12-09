@@ -17,6 +17,11 @@ verbose: false
 # serves it, ordered by this priority; failover between clusters is automatic.
 cluster_priority: [sophia, metis, minerva]
 
+# Concurrency, SSE keepalive heartbeat, and upstream read timeout tuning.
+max_concurrency: 16           # max concurrent upstream requests (0 = unlimited)
+keepalive_interval_s: 15.0    # SSE ': keepalive' comment interval while idle (0 = disabled)
+request_timeout_s: 300.0      # upstream read timeout in seconds
+
 # Optional: explicit ordered failover list. Setting this BYPASSES unified routing — every request
 # goes through this chain in order regardless of the requested model. When a cluster returns
 # 503/maintenance, the proxy advances to the next endpoint and sticks to the one that works.
